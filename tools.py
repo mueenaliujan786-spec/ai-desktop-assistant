@@ -16,7 +16,6 @@ DOWNLOADS.mkdir(exist_ok=True)
 MAX_DOWNLOAD_MB = 50
 MAX_SEARCH_RESULTS = 20
 
-# Only these apps can be opened
 ALLOWED_APPS = {
     "notepad": ["notepad.exe"],
     "calculator": ["calc.exe"],
@@ -25,7 +24,6 @@ ALLOWED_APPS = {
     "chrome": ["cmd", "/c", "start", "", "chrome"],
 }
 
-# Program files can never be opened by the assistant
 BLOCKED_EXTENSIONS = {
     ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js",
     ".msi", ".scr", ".com", ".lnk", ".reg",
@@ -169,8 +167,29 @@ def open_file(path):
         return f"Error: {e}"
 
 
+# ---------- NEW in Phase 4 ----------
+TEXT_EXTENSIONS = {".txt", ".md", ".py", ".json", ".csv", ".log", ".ini", ".cfg"}
+MAX_READ_BYTES = 200_000
+
+
+def read_file(path):
+    """Return the first ~200 KB of a text file inside a safe folder."""
+    try:
+        p = Path(path).resolve()
+        if not _inside_search_roots(p):
+            return "Error: this file is outside the allowed folders"
+        if not p.is_file():
+            return "Error: file not found"
+        if p.suffix.lower() not in TEXT_EXTENSIONS:
+            return f"Error: reading {p.suffix} files is not supported"
+        data = p.read_bytes()[:MAX_READ_BYTES]
+        text = data.decode("utf-8", errors="replace")
+        return f"Contents of {p}:\n{text}"
+    except Exception as e:
+        return f"Error: {e}"
+
+
 if __name__ == "__main__":
     print(create_file("test.txt", "Hello from my assistant"))
-    print(open_app("cmd"))
+    print(open_app("notepad"))
     print(search_files("logo"))
-    print(open_file(r"C:\Windows\System32\notepad.exe"))

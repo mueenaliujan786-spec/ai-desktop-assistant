@@ -1,8 +1,11 @@
 import os
+import tempfile
 import threading
+import wave
 
 import customtkinter as ctk
 
+import assistant
 import tool_defs
 import tools
 from assistant import ask, get_mode
@@ -23,6 +26,8 @@ GREEN = "#2ecc8f"
 RED = "#ff6b6b"
 FONT = "Segoe UI"
 
+VOICE_SECONDS = 6
+
 
 class App(ctk.CTk):
     def __init__(self):
@@ -33,6 +38,7 @@ class App(ctk.CTk):
         self.configure(fg_color=BG)
         self.busy = False
         self.welcome = None
+        self.recording = False
 
         tool_defs.set_confirm_handler(self.confirm_from_thread)
 
@@ -116,7 +122,7 @@ class App(ctk.CTk):
         self.entry.bind("<Return>", self.send)
 
         self.mic_btn = ctk.CTkButton(
-            bar, text="Voice", width=64, height=40, corner_radius=20,
+            bar, text="🎙 Voice", width=84, height=40, corner_radius=20,
             font=(FONT, 12), fg_color=AI_BUBBLE, hover_color=AI_HOVER,
             command=self.on_mic)
         self.mic_btn.grid(row=0, column=1, padx=4)
@@ -129,7 +135,7 @@ class App(ctk.CTk):
 
         self.after(300, self.entry.focus_set)
 
-    # ---------- welcome screen ----------
+    # ---------- welcome ----------
     def show_welcome(self):
         self.welcome = ctk.CTkFrame(self.chat, fg_color="transparent")
         self.welcome.pack(fill="x", pady=(50, 10))
@@ -139,8 +145,8 @@ class App(ctk.CTk):
                      font=(FONT, 26, "bold"), text_color=TEXT).pack(pady=(6, 4))
         ctk.CTkLabel(
             self.welcome,
-            text="I can create files, open apps, search for files and download "
-                 "from the internet. I always ask before I act.",
+            text="I can create files, open apps, search for files, read files "
+                 "and download from the internet. I always ask before I act.",
             font=(FONT, 13), text_color=NOTE, wraplength=520).pack()
 
         chips = ctk.CTkFrame(self.welcome, fg_color="transparent")
@@ -200,6 +206,42 @@ class App(ctk.CTk):
 
         self.after(60, self.scroll_bottom)
 
+    # NEW: clickable search result list
+    def add_search_results(self, paths):
+        if not paths:
+            return
+        row = ctk.CTkFrame(self.chat, fg_color="transparent")
+        row.pack(fill="x", pady=(2, 6))
+        panel = ctk.CTkFrame(row, fg_color=PANEL, corner_radius=14)
+        panel.pack(side="left", padx=(22, 80), fill="x", expand=True)
+
+        ctk.CTkLabel(panel, text="Click a result to open it:",
+                     font=(FONT, 11, "bold"), text_color=NOTE).pack(
+            anchor="w", padx=14, pady=(10, 4))
+
+        for i, path in enumerate(paths, start=1):
+            name = os.path.basename(path)
+            btn = ctk.CTkButton(
+                panel, text=f"{i}. {name}", height=32, corner_radius=8,
+                anchor="w", font=(FONT, 12), fg_color=AI_BUBBLE,
+                hover_color=AI_HOVER, text_color=TEXT,
+                command=lambda p=path: self.click_open(p))
+            btn.pack(fill="x", padx=12, pady=2)
+            ctk.CTkLabel(panel, text=path, font=(FONT, 10),
+                         text_color=NOTE, wraplength=520,
+                         justify="left").pack(anchor="w", padx=14, pady=(0, 4))
+
+        ctk.CTkLabel(panel, text="", height=4).pack()
+        self.after(60, self.scroll_bottom)
+
+    def click_open(self, path):
+        if self.busy:
+            return
+        self.add_bubble(f"open the file {path}", "user")
+        self.set_busy(True)
+        threading.Thread(target=self.worker, args=(f"open the file {path}",),
+                         daemon=True).start()
+
     def scroll_bottom(self):
         try:
             self.update_idletasks()
@@ -210,6 +252,8 @@ class App(ctk.CTk):
     def new_chat(self):
         if self.busy:
             return
+        assistant.reset_history()
+        tool_defs.LAST_SEARCH.clear()
         for widget in self.chat.winfo_children():
             widget.destroy()
         self.welcome = None
@@ -236,24 +280,104 @@ class App(ctk.CTk):
         threading.Thread(target=self.worker, args=(text,), daemon=True).start()
 
     def worker(self, text):
+        tool_defs.LAST_SEARCH.clear()
         try:
             mode, reply, note = ask(text)
         except Exception as e:
             mode, reply, note = "Error", f"Something went wrong: {e}", ""
-        self.after(0, self.finish, mode, reply, note)
+        found = list(tool_defs.LAST_SEARCH)
+        self.after(0, self.finish, mode, reply, note, found)
 
-    def finish(self, mode, reply, note):
+    def finish(self, mode, reply, note, found=None):
         for line in note.split("\n"):
             if line.strip():
                 self.add_bubble(line, "note")
         self.add_bubble(reply or "(no reply)", "assistant", label=mode)
+        if found:
+            self.add_search_results(found)
         self.set_busy(False)
         self.refresh_status()
         self.entry.focus_set()
 
+    # ---------- voice ----------
     def on_mic(self):
+        if self.recording:
+            self._stop_recording = True
+            return
+        if self.busy:
+            return
+        self.recording = True
+        self._stop_recording = False
+        self.mic_btn.configure(text="■ Stop", fg_color=RED)
         self.hide_welcome()
-        self.add_bubble("Voice input will be added in the next phase.", "note")
+        self.add_bubble("Listening for up to 6 seconds... click Stop to finish early.",
+                        "note")
+        threading.Thread(target=self._record_and_transcribe, daemon=True).start()
+
+    def _record_and_transcribe(self):
+        try:
+            import numpy as np
+            import sounddevice as sd
+            from faster_whisper import WhisperModel
+        except Exception as e:
+            self.after(0, self._voice_failed,
+                       f"Voice needs packages. Run: pip install faster-whisper sounddevice numpy\n({e})")
+            return
+
+        sr = 16000
+        frames = []
+        try:
+            def callback(indata, _f, _t, _s):
+                if self._stop_recording:
+                    raise sd.CallbackStop
+                frames.append(indata.copy())
+
+            with sd.InputStream(samplerate=sr, channels=1, dtype="int16",
+                                callback=callback):
+                sd.sleep(VOICE_SECONDS * 1000)
+        except Exception:
+            pass
+
+        if not frames:
+            self.after(0, self._voice_failed, "No audio was recorded.")
+            return
+
+        audio = np.concatenate(frames, axis=0)
+        path = tempfile.mktemp(suffix=".wav")
+        with wave.open(path, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(sr)
+            w.writeframes(audio.tobytes())
+
+        try:
+            model = WhisperModel("base.en", device="cpu", compute_type="int8")
+            segments, _ = model.transcribe(path, language="en")
+            text = " ".join(s.text for s in segments).strip()
+        except Exception as e:
+            self.after(0, self._voice_failed, f"Transcription failed: {e}")
+            return
+
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        self.after(0, self._voice_done, text)
+
+    def _voice_done(self, text):
+        self.recording = False
+        self.mic_btn.configure(text="🎙 Voice", fg_color=AI_BUBBLE)
+        if not text:
+            self.add_bubble("I did not catch that. Try again.", "note")
+            return
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        self.send()
+
+    def _voice_failed(self, msg):
+        self.recording = False
+        self.mic_btn.configure(text="🎙 Voice", fg_color=AI_BUBBLE)
+        self.add_bubble(msg, "note")
 
     # ---------- permission dialog ----------
     def confirm_from_thread(self, text):
