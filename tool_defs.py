@@ -74,5 +74,28 @@ def download_file(url: str, filename: str) -> str:
     return _record("download_file", tools.download_file(url, filename))
 
 
-TOOLS = [create_file, open_app, download_file]
+def search_files(query: str) -> str:
+    """Search for files by name in the safe folders (workspace, downloads,
+    Desktop, Documents). Use this when the user wants to find a file.
+
+    Args:
+        query: Part of the file name, for example report or logo png
+    """
+    _log(f"Search files '{query}'")
+    return _record("search_files", tools.search_files(query))
+
+
+def open_file(path: str) -> str:
+    """Open a file with its normal program. Use the full path returned by
+    search_files. Program files such as .exe or .bat cannot be opened.
+
+    Args:
+        path: The full path of the file
+    """
+    if not _confirm(f"Open file '{path}'"):
+        return _record("open_file", "User denied this action")
+    return _record("open_file", tools.open_file(path))
+
+
+TOOLS = [create_file, open_app, download_file, search_files, open_file]
 TOOL_MAP = {fn.__name__: fn for fn in TOOLS}

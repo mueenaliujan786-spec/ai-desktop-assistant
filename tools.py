@@ -1,5 +1,7 @@
+import os
 import socket
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -12,6 +14,7 @@ WORKSPACE.mkdir(exist_ok=True)
 DOWNLOADS.mkdir(exist_ok=True)
 
 MAX_DOWNLOAD_MB = 50
+MAX_SEARCH_RESULTS = 20
 
 # Only these apps can be opened
 ALLOWED_APPS = {
@@ -21,6 +24,33 @@ ALLOWED_APPS = {
     "explorer": ["explorer.exe"],
     "chrome": ["cmd", "/c", "start", "", "chrome"],
 }
+
+# Program files can never be opened by the assistant
+BLOCKED_EXTENSIONS = {
+    ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js",
+    ".msi", ".scr", ".com", ".lnk", ".reg",
+}
+SKIP_DIRS = {"venv", "__pycache__", "node_modules", "appdata", ".git"}
+
+
+def _build_search_roots():
+    home = Path.home()
+    bases = [home] + list(home.glob("OneDrive*"))
+    roots = [WORKSPACE, DOWNLOADS]
+    for base in bases:
+        for name in ("Desktop", "Documents", "Downloads"):
+            folder = base / name
+            if folder.is_dir():
+                roots.append(folder)
+    unique = []
+    for root in roots:
+        root = root.resolve()
+        if root not in unique:
+            unique.append(root)
+    return unique
+
+
+SEARCH_ROOTS = _build_search_roots()
 
 
 def is_online():
@@ -84,9 +114,63 @@ def download_file(url, filename):
         return f"Error: {e}"
 
 
+def _iter_matches(words):
+    for root in SEARCH_ROOTS:
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [
+                d for d in dirs
+                if d.lower() not in SKIP_DIRS and not d.startswith(".")
+            ]
+            for name in files:
+                low = name.lower()
+                if all(w in low for w in words):
+                    yield Path(folder) / name
+
+
+def search_files(query):
+    words = [w for w in query.lower().split() if w]
+    if not words:
+        return "Error: please give a file name or part of a name"
+    found = []
+    for path in _iter_matches(words):
+        if path not in found:
+            found.append(path)
+        if len(found) >= MAX_SEARCH_RESULTS:
+            break
+    if not found:
+        return f"No files found matching '{query}'"
+    lines = []
+    for p in found:
+        try:
+            info = p.stat()
+            date = datetime.fromtimestamp(info.st_mtime)
+            lines.append(f"{p} ({info.st_size // 1024} KB, {date:%Y-%m-%d})")
+        except OSError:
+            lines.append(str(p))
+    return "Found:\n" + "\n".join(lines)
+
+
+def _inside_search_roots(path):
+    return any(root == path or root in path.parents for root in SEARCH_ROOTS)
+
+
+def open_file(path):
+    try:
+        p = Path(path).resolve()
+        if not _inside_search_roots(p):
+            return "Error: this file is outside the allowed folders"
+        if not p.is_file():
+            return "Error: file not found"
+        if p.suffix.lower() in BLOCKED_EXTENSIONS:
+            return f"Error: files of type {p.suffix} cannot be opened"
+        os.startfile(str(p))
+        return f"Opened {p}"
+    except Exception as e:
+        return f"Error: {e}"
+
+
 if __name__ == "__main__":
     print(create_file("test.txt", "Hello from my assistant"))
-    print(open_app("notepad"))
     print(open_app("cmd"))
-    print(download_file("https://www.python.org/static/img/python-logo.png", "logo.png"))
-    print(create_file("..\\hack.txt", "should fail"))
+    print(search_files("logo"))
+    print(open_file(r"C:\Windows\System32\notepad.exe"))
