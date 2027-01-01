@@ -1,6 +1,13 @@
 venv/
 __pycache__/
+models/
+history/
 downloads/
 workspace/
-actions.log
-*.exe
+*.log
+*.wav
+*.whl
+.env
+settings.json
+chat_history.json
+places.json
