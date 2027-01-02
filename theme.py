@@ -17,4 +17,4 @@ GREEN = "#2ecc8f"
 RED = "#ff6b6b"
 RED_HOVER = "#d95555"
 ORANGE = "#f39c12"
-PURPLE = "#9b59b6"
+PURPLE = ACCENT_BLUE

@@ -198,6 +198,48 @@ def _datetime_reply(t):
 
 
 # ---------------------------------------------------------------- main entry
+def _system_reply(t):
+    """RAM, storage, CPU and battery of this PC, read directly (no AI needed)."""
+    this = r"(?:this|my|the)(?:\s+(?:pc|laptop|computer|system))?"
+    about = re.match(r"^(?:(?:tell me|show|check)\s+)?(?:about\s+" + this +
+                     r"|(?:system|pc|laptop|computer)\s+(?:info|information|details|specs|specifications)"
+                     r"|(?:specs|specifications|details)\s+of\s+" + this + r")$", t)
+    m = re.match(r"^(?:(?:what is|what's|whats|show|check|tell me|how much)\s+)?(?:(?:is\s+)?the\s+|my\s+)?"
+                 r"(?:(?:pc|laptop|computer|system)\s+)?(ram|storage|disk space|cpu|processor|battery)"
+                 r"(?:\s+(?:usage|status|level|percentage|free|left))?"
+                 r"(?:\s+(?:do i have|(?:of|in|on)\s+" + this + r"))?$", t)
+    # "what is ram" is a definition question for the AI, not about this PC
+    if not about and (not m or re.match(
+            r"^(?:what is|what's|whats) (?:ram|cpu|processor|storage|battery|disk space)$", t)):
+        return None
+    import os
+    import platform
+    import psutil
+    gb = 1024 ** 3
+
+    def info(what):
+        if what == "ram":
+            v = psutil.virtual_memory()
+            return (f"RAM: {v.total / gb:.1f} GB usable, {v.used / gb:.1f} GB in use ({v.percent:.0f}%), "
+                    f"{v.available / gb:.1f} GB free.")
+        if what in ("cpu", "processor"):
+            return (f"CPU: {platform.processor() or 'unknown'}, {psutil.cpu_count()} logical processors, "
+                    f"{psutil.cpu_percent(interval=0.5):.0f}% in use.")
+        if what == "battery":
+            b = psutil.sensors_battery()
+            if b is None:
+                return "Battery: not found."
+            return f"Battery: {b.percent:.0f}%, {'plugged in' if b.power_plugged else 'on battery'}."
+        d = psutil.disk_usage(os.path.abspath(os.sep))
+        return f"Main drive: {d.free / gb:.0f} GB free of {d.total / gb:.0f} GB."
+
+    if about:
+        lines = [f"System: {platform.system()} {platform.release()}"]
+        lines += [info(w) for w in ("cpu", "ram", "storage", "battery")]
+        return "\n".join(lines)
+    return info(m.group(1))
+
+
 def run(text):
     """Returns a reply text if this was a known command, otherwise None (the AI answers)."""
     t = " ".join(str(text).lower().strip().rstrip(".!?").split())
@@ -207,7 +249,7 @@ def run(text):
     if not t:
         return None
 
-    reply = _datetime_reply(t)
+    reply = _system_reply(t) or _datetime_reply(t)
     if not reply and weather is not None:
         reply = weather.reply(t)
     if reply:

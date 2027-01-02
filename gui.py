@@ -214,7 +214,10 @@ class App(ctk.CTk):
     def save_current_chat(self):
         if not self.transcript or not self._dirty:
             return
-        raw = self.transcript[0][1][:30]
+        greetings = {"hi", "hello", "hey", "salam", "assalamualaikum"}
+        mine = [t for who, t in self.transcript if who == "You"]
+        better = [t for t in mine if t.lower().strip(" .!?") not in greetings]
+        raw = (better or mine or [self.transcript[0][1]])[0][:40]
         first_msg = "".join(c for c in raw if c not in '<>:"/\\|?*\n\r').strip() or "Chat"
         if self._session_id is None:
             try:
@@ -287,10 +290,12 @@ class App(ctk.CTk):
             self.speak_switch.select()
         self.speak_switch.pack(side="bottom", anchor="w", padx=24, pady=(8, 14))
         for label, cmd in reversed((
-            ("Workspace Folder", lambda: self.open_folder(tools.WORKSPACE)),
-            ("Downloads Folder", lambda: self.open_folder(tools.DOWNLOADS)),
-            ("Action Log", self.open_log),
-            ("Settings", self.open_settings),
+            ("🔍  Find Files", self.toggle_search),
+            ("📁  Workspace Folder", lambda: self.open_folder(tools.WORKSPACE)),
+            ("📥  Downloads Folder", lambda: self.open_folder(tools.DOWNLOADS)),
+            ("📋  Action Log", self.open_log),
+            ("📊  System Panel", self.toggle_system_panel),
+            ("⚙  Settings", self.open_settings),
         )):
             ctk.CTkButton(side, text=label, height=32, corner_radius=8, anchor="w",
                           font=(FONT, 13), fg_color="transparent", text_color=TEXT_WHITE,
@@ -322,7 +327,7 @@ class App(ctk.CTk):
             row = ctk.CTkFrame(self.history_frame, fg_color="transparent")
             row.pack(fill="x", pady=1)
             row.grid_columnconfigure(0, weight=1)
-            ctk.CTkButton(row, text=str(name)[:18], height=30,
+            ctk.CTkButton(row, text=str(name)[:24], height=30,
                           corner_radius=8, anchor="w", font=(FONT, 12),
                           fg_color="transparent", hover_color="#232842",
                           command=lambda p=path: self.load_old_chat(p)).grid(
@@ -366,6 +371,24 @@ class App(ctk.CTk):
             traceback.print_exc()
         self._dirty = False
 
+    def toggle_search(self):
+        if self.search_bar.winfo_ismapped():
+            self.search_bar.grid_remove()
+            self.entry.focus_set()
+        else:
+            self.show_search()
+
+    def show_search(self):
+        self.search_bar.grid()
+        self.after(100, self.search_entry.focus_set)
+
+    def toggle_system_panel(self):
+        if self.sys_overview.winfo_ismapped():
+            self.sys_overview.grid_remove()     # the chat area takes the free space
+        else:
+            self.sys_overview.grid()
+        self.after(200, self._apply_wrap)
+
     # ------------------------------------------------------------------ main area
     def build_main(self):
         main = ctk.CTkFrame(self, fg_color=BG_DARK, corner_radius=0)
@@ -394,13 +417,15 @@ class App(ctk.CTk):
         ctk.CTkButton(search_bar, text="Search", width=90, height=40, corner_radius=10,
                       font=FONT_BOLD, fg_color="#232842", hover_color=ACCENT_BLUE,
                       command=self.do_search).grid(row=0, column=1, padx=(0, 10), pady=10)
+        self.search_bar = search_bar
+        search_bar.grid_remove()        # opened with "Find Files" in the sidebar
 
         self.chat = ctk.CTkScrollableFrame(center, fg_color="transparent", corner_radius=0)
         self.chat.grid(row=1, column=0, sticky="nsew")
 
         self.busy_bar = ctk.CTkFrame(center, fg_color="transparent")
         self.busy_bar.grid(row=2, column=0, sticky="ew", padx=10, pady=(6, 0))
-        self.busy_text = ctk.CTkLabel(self.busy_bar, text="Processing...",
+        self.busy_text = ctk.CTkLabel(self.busy_bar, text="Thinking...",
                                       font=(FONT, 11), text_color=TEXT_GREY)
         self.busy_text.pack(anchor="w")
         self.progress = ctk.CTkProgressBar(self.busy_bar, mode="indeterminate", height=4,
@@ -420,7 +445,7 @@ class App(ctk.CTk):
         self.entry.bind("<Up>", self.hist_up)
         self.entry.bind("<Down>", self.hist_down)
 
-        self.mic_btn = ctk.CTkButton(input_bar, text="Voice", width=90, height=40,
+        self.mic_btn = ctk.CTkButton(input_bar, text="🎤", width=56, height=40,
                                      corner_radius=20, font=FONT_BOLD, fg_color="#232842",
                                      hover_color=ACCENT_BLUE, command=self.on_mic)
         self.mic_btn.grid(row=0, column=1, padx=4)
@@ -625,8 +650,22 @@ class App(ctk.CTk):
             ctk.CTkLabel(self.welcome, text="⚠️ No Gemini API key found. Online mode will be disabled.",
                          font=(FONT, 12), text_color=ORANGE).pack(pady=(0, 10))
         ctk.CTkLabel(self.welcome,
-                     text="Type a command below, use the Voice button (F2), or use the search bar above.",
+                     text="Type a command below, use the microphone (F2), or click Find Files.",
                      font=(FONT, 13), text_color=TEXT_GREY, wraplength=520).pack()
+
+        buttons = ctk.CTkFrame(self.welcome, fg_color="transparent")
+        buttons.pack(pady=(20, 0))
+        examples = [
+            ("Open calculator", lambda: self.submit("open calculator")),
+            ("Weather today", lambda: self.submit("weather today")),
+            ("Find a file", self.show_search),
+            ("Create a document", lambda: self.submit("make file named MyDocument")),
+        ]
+        for i, (title, action) in enumerate(examples):
+            ctk.CTkButton(buttons, text=title, width=190, height=48, corner_radius=12,
+                          font=FONT_BOLD, fg_color=PANEL_DARK, hover_color=ACCENT_BLUE,
+                          command=action).grid(row=i // 2, column=i % 2, padx=6, pady=6)
+        self.after(50, lambda: self.chat._parent_canvas.yview_moveto(0))
 
     def hide_welcome(self):
         if self.welcome is not None:
@@ -810,7 +849,7 @@ class App(ctk.CTk):
             return
         if not tool_defs.STOP_EVENT.is_set():
             secs = int(time.time() - self.busy_started)
-            self.busy_text.configure(text=f"Processing... {secs}s")
+            self.busy_text.configure(text=f"Thinking... {secs}s")
         self._tick_timer = self.after(1000, self._tick)
 
     def send(self, event=None):
@@ -1046,7 +1085,7 @@ class App(ctk.CTk):
         self.recording = False
         self._stop_recording = False
         self._clear_listen_row()
-        self.mic_btn.configure(text="Voice", fg_color="#232842", state="normal")
+        self.mic_btn.configure(text="🎤", fg_color="#232842", state="normal")
         self.after(150, self._bring_front)      # Chrome's window may have taken the focus
 
     def _voice_done(self, text):

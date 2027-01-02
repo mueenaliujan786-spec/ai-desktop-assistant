@@ -229,7 +229,7 @@ class SystemOverviewPanel(ctk.CTkFrame):
         self.cpu_ring.set(cpu, _load_color(cpu, ACCENT_BLUE))
         self.cpu_val_lbl.configure(text=f"{cpu:.1f}%")
 
-        self.ram_ring.set(d["ram_pct"], _load_color(d["ram_pct"], PURPLE))
+        self.ram_ring.set(d["ram_pct"], _load_color(d["ram_pct"], ACCENT_BLUE))
         self.ram_val_lbl.configure(text=f"{d['ram_used']:.1f} / {d['ram_total']:.1f} GB")
 
         key = tuple(x[0] for x in d["disks"])
@@ -240,7 +240,7 @@ class SystemOverviewPanel(ctk.CTkFrame):
             if not w:
                 continue
             ring, free_lbl, total_lbl = w
-            ring.set(pct, _load_color(pct, GREEN), label)
+            ring.set(pct, _load_color(pct, ACCENT_BLUE), label)
             free_lbl.configure(text=f"{free:.0f} GB free")
             total_lbl.configure(text=f"of {total:.0f} GB")
 
@@ -302,23 +302,17 @@ class QuickToolsPanel(ctk.CTkFrame):
 
 
 class HeroHeader(ctk.CTkFrame):
+    """Thin bar with only the Auto / Online / Offline switch."""
     def __init__(self, master, on_mode_change=None, **kwargs):
-        super().__init__(master, fg_color=ACCENT_BLUE, corner_radius=15,
-                         height=80, **kwargs)
+        super().__init__(master, fg_color="transparent", height=44, **kwargs)
         self.pack_propagate(False)
-        title_frame = ctk.CTkFrame(self, fg_color="transparent")
-        title_frame.pack(side="left", padx=20, pady=10)
-        ctk.CTkLabel(title_frame, text="NEXUS AI", font=(FONT, 22, "bold"),
-                     text_color="white").pack(anchor="w")
-        ctk.CTkLabel(title_frame, text="Your Intelligent Desktop Companion",
-                     font=(FONT, 11), text_color="#d0e0ff").pack(anchor="w")
         self.mode_var = ctk.StringVar(value="Auto")
         self.mode_menu = ctk.CTkSegmentedButton(
-            self, values=["Auto", "Online", "Offline"],
+            self, values=["Auto", "Online", "Offline"], height=34,
             variable=self.mode_var, command=_safe_mode(on_mode_change),
-            selected_color="#1e4ac2", selected_hover_color="#153a99",
-            fg_color=ACCENT_HOVER, text_color="white")
-        self.mode_menu.pack(side="right", padx=20)
+            selected_color=ACCENT_BLUE, selected_hover_color=ACCENT_HOVER,
+            fg_color=PANEL_DARK, unselected_color=PANEL_DARK, text_color=TEXT_WHITE)
+        self.mode_menu.pack(side="right")
 
 
 def _safe_mode(fn):
